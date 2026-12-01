@@ -3,7 +3,7 @@
    Módulo de checo de supervivencia (A0–A1). El campo `en` es el texto
    del idioma que se estudia (inglés o checo). */
 const KEY = "ingles-trabajo-v1";
-const APP_VERSION = "v8";
+const APP_VERSION = "v9";
 const BLANK = { xp: 0, days: {}, known: {}, sents: {}, goal: 50, lvl: "B1", lang: "en" };
 
 function store() { try { return window.localStorage || null; } catch (e) { return null; } }
@@ -21,7 +21,268 @@ function load() {
   } catch (e) { return Object.assign({}, BLANK); }
 }
 function canPersist() { try { const s = store(); s.setItem(KEY + ":t", "1"); s.removeItem(KEY + ":t"); return true; } catch (e) { return false; } }
-function persist() { try { store().setItem(KEY, JSON.stringify(save)); } catch (e) {} }
+function persist() {
+  try {
+    // Marca cuándo cambió la configuración (meta/nivel) para resolver conflictos entre equipos.
+    if (sync.lastGoal !== null && (save.goal !== sync.lastGoal || save.lvl !== sync.lastLvl)) save._st = Date.now();
+    sync.lastGoal = save.goal; sync.lastLvl = save.lvl;
+    store().setItem(KEY, JSON.stringify(save));
+  } catch (e) {}
+  syncSchedule();
+}
+/* ================= Sincronización (Supabase) =================
+   Offline-first: localStorage sigue siendo la copia local. Si hay sesión,
+   se mezcla con la copia de la nube (nunca se pierde progreso de ningún lado).
+   Solo se usa la clave publicable; la seguridad la da RLS en la tabla `progress`. */
+const SB_URL = "https://sbroligmyqnbybyqnlki.supabase.co";
+const SB_KEY = "sb_publishable_CguYiztpPOgXJY56s0Qkyw_9-sHHiza";
+const SKEY = KEY + ":sb";       // sesión
+const UKEY = KEY + ":uid";      // última cuenta sincronizada en este equipo
+const SYNC_FIELDS = ["xp", "days", "known", "sents", "goal", "lvl", "_st", "resetAt"];
+let sess = null;
+try { const raw = store() && store().getItem(SKEY); sess = raw ? JSON.parse(raw) : null; if (!sess || !sess.refresh_token || !sess.uid) sess = null; } catch (e) { sess = null; }
+const sync = { state: sess ? "idle" : "off", msg: "", busy: false, again: false, step: "email", email: "", last: 0, started: 0, dirty: false, timer: null, lastGoal: null, lastLvl: null };
+function writeSess() { try { if (sess) store().setItem(SKEY, JSON.stringify(sess)); else store().removeItem(SKEY); } catch (e) {} }
+
+function syncable(s) { const o = {}; SYNC_FIELDS.forEach(k => { if (s[k] !== undefined) o[k] = s[k]; }); return o; }
+function stable(v) {
+  if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
+  if (v && typeof v === "object") return "{" + Object.keys(v).sort().map(k => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
+  return JSON.stringify(v === undefined ? null : v);
+}
+function normSentRec(p) {
+  if (p === true) return { box: MASTER_BOX, due: "1970-01-01", reps: 1, lapses: 0 };
+  return (p && typeof p === "object") ? p : null;
+}
+function pickSent(a, b) {
+  if (a === undefined || a === null) return b;
+  if (b === undefined || b === null) return a;
+  const x = normSentRec(a), y = normSentRec(b);
+  if (!x) return b; if (!y) return a;
+  const lx = x.last || "", ly = y.last || "";
+  let w;
+  if (lx !== ly) w = lx > ly ? x : y;
+  else if ((x.reps || 0) !== (y.reps || 0)) w = (x.reps || 0) > (y.reps || 0) ? x : y;
+  else w = (x.box || 0) >= (y.box || 0) ? x : y;
+  return Object.assign({}, w, { reps: Math.max(x.reps || 0, y.reps || 0), lapses: Math.max(x.lapses || 0, y.lapses || 0) });
+}
+/* Mezcla dos copias del progreso. Conmutativa e idempotente. */
+function mergeProgress(l, r) {
+  if (!r || typeof r !== "object") return syncable(l);
+  const lr = l.resetAt || 0, rr = r.resetAt || 0;
+  if (lr > rr) return syncable(l);      // un reinicio más nuevo gana: lo anterior queda descartado
+  if (rr > lr) return syncable(r);
+  const out = {};
+  out.days = Object.assign({}, l.days || {});
+  Object.keys(r.days || {}).forEach(k => { out.days[k] = Math.max(out.days[k] || 0, r.days[k] || 0); });
+  const sumDays = Object.keys(out.days).reduce((a, k) => a + (out.days[k] || 0), 0);
+  out.xp = Math.max(l.xp || 0, r.xp || 0, sumDays);
+  out.known = Object.assign({}, l.known || {});
+  Object.keys(r.known || {}).forEach(k => { out.known[k] = !!(out.known[k] || r.known[k]); });
+  out.sents = Object.assign({}, l.sents || {});
+  Object.keys(r.sents || {}).forEach(k => { out.sents[k] = pickSent(out.sents[k], r.sents[k]); });
+  const useR = (r._st || 0) > (l._st || 0);
+  const src = useR ? r : l;
+  if (src.goal !== undefined) out.goal = src.goal;
+  if (src.lvl !== undefined) out.lvl = src.lvl;
+  const st = Math.max(l._st || 0, r._st || 0); if (st) out._st = st;
+  if (lr) out.resetAt = lr;
+  return out;
+}
+function sanitizeRemote(d) {
+  if (!d || typeof d !== "object") return null;
+  const o = Object.assign({}, d);
+  if (!o.days || typeof o.days !== "object") o.days = {};
+  if (!o.known || typeof o.known !== "object") o.known = {};
+  if (!o.sents || typeof o.sents !== "object") o.sents = {};
+  if (typeof o.xp !== "number") o.xp = 0;
+  if (o.lvl !== undefined && !LEVELS.includes(o.lvl)) delete o.lvl;
+  if (o.goal !== undefined && ![30, 50, 100].includes(o.goal)) delete o.goal;
+  return o;
+}
+
+async function sbFetch(path, opts, token) {
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const h = Object.assign({ apikey: SB_KEY, Authorization: "Bearer " + (token || SB_KEY) }, (opts && opts.headers) || {});
+    if (opts && opts.body && !h["Content-Type"]) h["Content-Type"] = "application/json";
+    const res = await fetch(SB_URL + path, Object.assign({}, opts, { headers: h, signal: ctl.signal, cache: "no-store" }));
+    let body = null; const txt = await res.text(); try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = txt; }
+    if (!res.ok) { const err = new Error((body && (body.msg || body.message || body.error_description)) || ("HTTP " + res.status)); err.status = res.status; err.code = body && (body.error_code || body.code); throw err; }
+    return body;
+  } finally { clearTimeout(to); }
+}
+const isNet = e => !e || e.status === undefined;
+function setSession(b) {
+  const u = b.user || {};
+  sess = { access_token: b.access_token, refresh_token: b.refresh_token, expires_at: b.expires_at || (Math.floor(Date.now() / 1000) + (b.expires_in || 3600)), uid: u.id || (sess && sess.uid), email: u.email || (sess && sess.email) || "" };
+  writeSess();
+}
+async function ensureToken(force) {
+  if (!sess) throw Object.assign(new Error("sin sesión"), { status: 401 });
+  if (!force && sess.expires_at - 60 > Date.now() / 1000) return sess.access_token;
+  try {
+    const b = await sbFetch("/auth/v1/token?grant_type=refresh_token", { method: "POST", body: JSON.stringify({ refresh_token: sess.refresh_token }) });
+    setSession(b);
+    return sess.access_token;
+  } catch (e) {
+    if (!isNet(e) && (e.status === 400 || e.status === 401 || e.status === 403)) { dropSession("Tu sesión venció. Entra de nuevo con tu correo."); }
+    throw e;
+  }
+}
+function dropSession(msg) { sess = null; writeSess(); sync.state = "off"; sync.step = "email"; sync.msg = msg || ""; }
+function writeLocal() { try { store().setItem(KEY, JSON.stringify(save)); } catch (e) {} }
+function setStatus(state, msg) {
+  sync.state = state; sync.msg = msg || "";
+  const el = document.getElementById("sync-status"); if (el) el.textContent = syncStatusText();
+}
+function syncStatusText() {
+  if (!sess) return sync.msg || "";
+  switch (sync.state) {
+    case "syncing": case "idle": return "Sincronizando…";
+    case "ok": return "Sincronizado ✓" + (sync.last ? " · " + new Date(sync.last).toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" }) : "");
+    case "offline": return "Sin conexión: tu progreso está guardado aquí y se sube después.";
+    case "error": return "No se pudo sincronizar" + (sync.msg ? ": " + sync.msg : "") + ". Reintenta más tarde.";
+    default: return sync.msg;
+  }
+}
+function rerenderKeepInputs() {
+  const ids = ["sent-input", "sync-email", "sync-code"], vals = {};
+  ids.forEach(i => { const el = document.getElementById(i); if (el && el.value) vals[i] = el.value; });
+  render();
+  ids.forEach(i => { const el = document.getElementById(i); if (el && vals[i] && !el.value) el.value = vals[i]; });
+}
+async function syncNow() {
+  if (!sess) return;
+  if (sync.busy) { sync.again = true; return; }
+  sync.busy = true; sync.started = Date.now(); sync.dirty = false; clearTimeout(sync.timer); setStatus("syncing");
+  try {
+    let done = false, changed = false, forced = false;
+    for (let i = 0; i < 5 && !done; i++) {
+      let tok = await ensureToken();
+      const snap = save;
+      let rows;
+      try { rows = await sbFetch("/rest/v1/progress?select=data,rev&user_id=eq." + encodeURIComponent(sess.uid), { method: "GET" }, tok); }
+      catch (e) { if (e.status === 401 && !forced) { forced = true; await ensureToken(true); continue; } throw e; }
+      const row = rows && rows[0] || null;
+      const remote = row ? sanitizeRemote(row.data) : null;
+      if (save !== snap) continue;               // el usuario cambió algo mientras esperábamos: repetir
+      const merged = mergeProgress(syncable(save), remote);
+      if (stable(merged) !== stable(syncable(save))) { save = Object.assign({}, save, merged); writeLocal(); changed = true; }
+      if (row && remote && stable(merged) === stable(syncable(remote))) { done = true; break; }
+      tok = await ensureToken();
+      if (row) {
+        const up = await sbFetch("/rest/v1/progress?user_id=eq." + encodeURIComponent(sess.uid) + "&rev=eq." + row.rev, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ data: merged }) }, tok);
+        if (up && up.length) done = true;        // si no, otro equipo escribió antes: se repite el ciclo
+      } else {
+        try { await sbFetch("/rest/v1/progress", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ user_id: sess.uid, data: merged }) }, tok); done = true; }
+        catch (e) { if (e.status !== 409) throw e; }
+      }
+    }
+    try { store().setItem(UKEY, sess.uid); } catch (e) {}
+    sync.last = Date.now();
+    setStatus(done ? "ok" : "error", done ? "" : "conflicto, reintenta");
+    if (changed) rerenderKeepInputs();
+  } catch (e) {
+    if (!sess) { rerenderKeepInputs(); }
+    else setStatus(isNet(e) ? "offline" : "error", isNet(e) ? "" : e.message);
+  } finally {
+    sync.busy = false;
+    if (sync.again && sess) { sync.again = false; setTimeout(syncNow, 300); }
+  }
+}
+function syncSchedule() {
+  if (!sess) return;
+  clearTimeout(sync.timer); sync.dirty = true;
+  sync.timer = setTimeout(syncNow, 2500);
+}
+function syncOnReturn() { if (!sess || sync.busy || Date.now() - sync.started < 4000) return; syncNow(); }
+async function syncSendCode() {
+  const email = (document.getElementById("sync-email") || {}).value || sync.email;
+  const em = String(email).trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { sync.msg = "Escribe un correo válido."; setStatus("off", sync.msg); return; }
+  sync.email = em; setStatus("sending", "Enviando código…");
+  try {
+    await sbFetch("/auth/v1/otp", { method: "POST", body: JSON.stringify({ email: em, create_user: true }) });
+    sync.step = "code"; sync.msg = "";
+  } catch (e) {
+    sync.msg = isNet(e) ? "Sin conexión. Conéctate a internet e intenta de nuevo."
+      : e.status === 429 ? "Pediste varios códigos seguidos. Espera un minuto e intenta de nuevo."
+      : "No se pudo enviar el código (" + e.message + ").";
+    sync.state = "off";
+  }
+  rerenderKeepInputs();
+}
+async function syncVerify() {
+  const code = String((document.getElementById("sync-code") || {}).value || "").replace(/\s+/g, "");
+  if (!/^\d{6,10}$/.test(code)) { sync.msg = "El código son solo números (6 dígitos)."; setStatus("code", sync.msg); return; }
+  setStatus("verifying", "Verificando…");
+  try {
+    const b = await sbFetch("/auth/v1/verify", { method: "POST", body: JSON.stringify({ type: "email", email: sync.email, token: code }) });
+    await startSession(b);
+  } catch (e) {
+    sync.msg = isNet(e) ? "Sin conexión. Intenta de nuevo." : "Código incorrecto o vencido. Revisa el correo o pide uno nuevo.";
+    sync.state = "off"; rerenderKeepInputs();
+  }
+}
+async function startSession(b) {
+  const prev = store() && store().getItem(UKEY);
+  setSession(b);
+  if (prev && prev !== sess.uid) {      // otra cuenta usó este equipo: guardamos su copia aparte y no la mezclamos
+    try { store().setItem(KEY + ":backup-" + prev, JSON.stringify(save)); } catch (e) {}
+    save = Object.assign({}, BLANK, { lang: save.lang }); writeLocal();
+  }
+  sync.step = "email"; sync.msg = ""; sync.state = "idle";
+  render();
+  await syncNow();
+}
+async function syncSignOut() {
+  const tok = sess && sess.access_token;
+  try { if (tok) await sbFetch("/auth/v1/logout?scope=local", { method: "POST" }, tok); } catch (e) {}
+  dropSession("Sesión cerrada. Tu progreso sigue guardado en este equipo.");
+  render();
+}
+async function hashLogin() {
+  const h = location.hash || "";
+  if (!/access_token=/.test(h)) return;
+  const p = new URLSearchParams(h.slice(1));
+  try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  const at = p.get("access_token"), rt = p.get("refresh_token");
+  if (!at || !rt) return;
+  try {
+    const u = await sbFetch("/auth/v1/user", { method: "GET" }, at);
+    await startSession({ access_token: at, refresh_token: rt, expires_at: Number(p.get("expires_at")) || 0, expires_in: Number(p.get("expires_in")) || 3600, user: u });
+  } catch (e) {}
+}
+function syncAction(a) {
+  if (a === "sync-send") syncSendCode();
+  else if (a === "sync-verify") syncVerify();
+  else if (a === "sync-back") { sync.step = "email"; sync.msg = ""; rerenderKeepInputs(); }
+  else if (a === "sync-now") syncNow();
+  else if (a === "sync-out") { if (confirm("¿Cerrar sesión? Tu progreso se queda guardado en este equipo.")) syncSignOut(); }
+}
+function viewSync() {
+  if (sess) {
+    return `<section class="card" id="sync-card"><h3>Sincronización</h3>
+    <p class="small" id="sync-status" role="status">${esc(syncStatusText())}</p>
+    <p class="small">Cuenta: <b>${esc(sess.email || "")}</b>. Tu avance aparece solo en tus otros equipos donde entres con este correo.</p>
+    <div class="row-btns"><button class="btn" data-act="sync-now">🔄 Sincronizar ahora</button><button class="btn danger" data-act="sync-out">Cerrar sesión</button></div></section>`;
+  }
+  const msg = sync.msg ? `<p class="small" id="sync-status" role="status">${esc(sync.msg)}</p>` : `<p class="small" id="sync-status" role="status"></p>`;
+  if (sync.step === "code") {
+    return `<section class="card" id="sync-card"><h3>Sincronización</h3>
+    <p class="small">Te mandé un código a <b>${esc(sync.email)}</b>. Revisa tu correo (y el spam) y escríbelo aquí.</p>
+    <input class="txt" id="sync-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Código de 6 dígitos" aria-label="Código del correo">
+    ${msg}
+    <div class="row-btns"><button class="btn" data-act="sync-verify">Entrar</button><button class="btn" data-act="sync-back">Cambiar correo</button></div></section>`;
+  }
+  return `<section class="card" id="sync-card"><h3>Sincronización</h3>
+    <p class="small">Entra con tu correo para ver el mismo progreso en tu iPhone, iPad y Mac. Sin entrar, la app funciona igual y guarda todo en este equipo.</p>
+    <input class="txt" id="sync-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" placeholder="tu@correo.com" aria-label="Correo" value="${esc(sync.email)}">
+    ${msg}
+    <div class="row-btns"><button class="btn" data-act="sync-send">Enviarme el código</button></div></section>`;
+}
+
 /* Un solo <audio> reutilizado: en iOS Safari el play() tiene que
    arrancar desde el toque del usuario, y crear un Audio nuevo a veces falla. */
 let sharedAudio = null;
@@ -131,6 +392,7 @@ function shuffle(arr, seed) {
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 let save = load();
+sync.lastGoal = save.goal; sync.lastLvl = save.lvl;
 const canSave = canPersist();
 // Escribe campos nuevos (p. ej. lang) sin tocar el progreso ya guardado.
 persist();
@@ -486,6 +748,7 @@ function viewInicio() {
     <div class="m"><b>🏆 ${st.best}</b><span>Mejor racha</span></div>
     <div class="m"><b>${practiced}/30</b><span>Días practicados</span></div>
   </section>
+  ${viewSync()}
   <section class="card"><h3>Últimos 30 días</h3>
     <div class="cal">${cal.map(c => `<div class="day ${c.xp >= save.goal ? "full" : c.xp > 0 ? "some" : ""} ${c.k === todayKey ? "today" : ""}" title="${c.k}: ${c.xp} XP">${c.n}</div>`).join("")}</div>
     <p class="small">Color fuerte: cumpliste la meta diaria. Color suave: practicaste, pero no llegaste a la meta. El borde marca hoy.</p>
@@ -877,6 +1140,7 @@ document.addEventListener("click", e => {
   if (!b.isConnected) return;
   const a = b.dataset.act, v = b.dataset.v;
   if (a === "speak") { e.stopPropagation(); stopRec(); if (ui.sMode === "pronunciar" && ui.pr.status === "listening") ui.pr.status = "idle"; speak(b.dataset.t, b.dataset.id, b.dataset.kind); return; }
+  if (a.startsWith("sync-")) { syncAction(a); return; }
   switch (a) {
     case "tab": ui.tab = v; window.scrollTo(0, 0); break;
     case "lang": setLang(v); window.scrollTo(0, 0); break;
@@ -959,7 +1223,7 @@ document.addEventListener("click", e => {
     }
     case "export": exportProgress(); return;
     case "import": document.getElementById("imp").click(); return;
-    case "reset": if (confirm("¿Seguro? Se borrará todo tu XP, rachas y palabras aprendidas.")) { save = Object.assign({}, BLANK, { goal: save.goal, lvl: save.lvl, lang: save.lang }); persist(); } break;
+    case "reset": if (confirm("¿Seguro? Se borrará todo tu XP, rachas y palabras aprendidas.")) { save = Object.assign({}, BLANK, { goal: save.goal, lvl: save.lvl, lang: save.lang, resetAt: Date.now(), _st: Date.now() }); persist(); } break;
     default: return;
   }
   render();
@@ -989,6 +1253,7 @@ document.addEventListener("change", e => {
 // Al volver a la app (p. ej. al día siguiente), refresca racha y calendario
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    if (sess && sync.dirty && !sync.busy) syncNow();
     stopRec();
     if (ui.pr && ui.pr.status === "listening") ui.pr.status = "idle";
     return;
@@ -998,10 +1263,13 @@ document.addEventListener("visibilitychange", () => {
   }
   const typed = (document.getElementById("sent-input") || {}).value;
   save = load();
-  render();
+  rerenderKeepInputs();
   const input = document.getElementById("sent-input");
   if (input && typed) input.value = typed;
+  syncOnReturn();
 });
+window.addEventListener("focus", syncOnReturn);
+window.addEventListener("online", syncOnReturn);
 if ("speechSynthesis" in window) speechSynthesis.getVoices();
 
 function ensureVersionLabel() {
@@ -1017,6 +1285,7 @@ function ensureVersionLabel() {
 }
 
 render();
+hashLogin().then(syncOnReturn);
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
   // Recarga solo cuando ya había un SW y entra uno nuevo (actualización).
   // El primer claim no recarga: evitaria un parpadeo y un bucle al abrir la app.

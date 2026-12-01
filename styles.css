@@ -96,3 +96,5 @@ select{font-family:inherit;font-size:16px;font-weight:700;padding:10px;border-ra
 .mic{min-height:56px;font-size:18px}
 .mic.listening{background:var(--red)!important;--sh:var(--red-d);animation:pulse 1s ease-in-out infinite}
 .pct{font-size:36px;font-weight:900;line-height:1}
+.txt{width:100%;font-family:inherit;font-size:18px;font-weight:700;padding:12px 14px;border-radius:14px;border:2px solid var(--line);color:var(--ink);background:#fff;box-sizing:border-box}
+.txt:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px #DDF4FF}
