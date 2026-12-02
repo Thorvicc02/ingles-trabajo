@@ -3,7 +3,7 @@
    Módulo de checo de supervivencia (A0–A1). El campo `en` es el texto
    del idioma que se estudia (inglés o checo). */
 const KEY = "ingles-trabajo-v1";
-const APP_VERSION = "v10";
+const APP_VERSION = "v11";
 const BLANK = { xp: 0, days: {}, known: {}, sents: {}, goal: 50, lvl: "B1", lang: "en" };
 
 function store() { try { return window.localStorage || null; } catch (e) { return null; } }
@@ -147,7 +147,7 @@ function syncStatusText() {
   }
 }
 function rerenderKeepInputs() {
-  const ids = ["sent-input", "sync-email", "sync-code"], vals = {};
+  const ids = ["sent-input", "sync-email", "sync-link"], vals = {};
   ids.forEach(i => { const el = document.getElementById(i); if (el && el.value) vals[i] = el.value; });
   render();
   ids.forEach(i => { const el = document.getElementById(i); if (el && vals[i] && !el.value) el.value = vals[i]; });
@@ -201,29 +201,79 @@ async function syncSendCode() {
   const email = (document.getElementById("sync-email") || {}).value || sync.email;
   const em = String(email).trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { sync.msg = "Escribe un correo válido."; setStatus("off", sync.msg); return; }
-  sync.email = em; setStatus("sending", "Enviando código…");
+  sync.email = em; setStatus("sending", "Enviando correo…");
   try {
     await sbFetch("/auth/v1/otp", { method: "POST", body: JSON.stringify({ email: em, create_user: true }) });
-    sync.step = "code"; sync.msg = "";
+    sync.step = "link"; sync.msg = "";
   } catch (e) {
     sync.msg = isNet(e) ? "Sin conexión. Conéctate a internet e intenta de nuevo."
-      : e.status === 429 ? "Pediste varios códigos seguidos. Espera un minuto e intenta de nuevo."
-      : "No se pudo enviar el código (" + e.message + ").";
+      : e.status === 429 ? "Pediste varios correos seguidos. Espera un minuto e intenta de nuevo (el límite es de unos pocos correos por hora)."
+      : "No se pudo enviar el correo (" + e.message + ").";
     sync.state = "off";
   }
   rerenderKeepInputs();
 }
-async function syncVerify() {
-  const code = String((document.getElementById("sync-code") || {}).value || "").replace(/\s+/g, "");
-  if (!/^\d{6,10}$/.test(code)) { sync.msg = "El código son solo números (6 dígitos)."; setStatus("code", sync.msg); return; }
-  setStatus("verifying", "Verificando…");
-  try {
-    const b = await sbFetch("/auth/v1/verify", { method: "POST", body: JSON.stringify({ type: "email", email: sync.email, token: code }) });
-    await startSession(b);
-  } catch (e) {
-    sync.msg = isNet(e) ? "Sin conexión. Intenta de nuevo." : "Código incorrecto o vencido. Revisa el correo o pide uno nuevo.";
-    sync.state = "off"; rerenderKeepInputs();
+/* Lee lo que pegó el usuario: un link del correo de Supabase (…/auth/v1/verify?token=…&type=magiclink…),
+   el link de la app con la sesión en el #hash, o un código de 6 números. */
+function parseLoginInput(raw) {
+  let t = String(raw || "").trim().replace(/&amp;/g, "&");
+  if (!t) return { error: "empty" };
+  const digits = t.replace(/\s+/g, "");
+  if (/^\d{6,10}$/.test(digits)) return { kind: "otp", token: digits };
+  const m = t.match(/https?:\/\/[^\s<>"')]+/i);
+  if (!m) return { error: "nolink" };
+  let u; try { u = new URL(m[0]); } catch (e) { return { error: "nolink" }; }
+  const q = u.searchParams, hp = new URLSearchParams((u.hash || "").replace(/^#/, ""));
+  if (hp.get("access_token") && hp.get("refresh_token")) return { kind: "session", params: hp };
+  const tok = q.get("token_hash") || q.get("token") || "";
+  const type = (q.get("type") || "").toLowerCase();
+  if (!tok) return { error: "notoken" };
+  if (/^\d{6,10}$/.test(tok)) return { kind: "otp", token: tok };
+  if (/^pkce_/.test(tok)) return { error: "pkce" };
+  return { kind: "hash", token_hash: tok, type };
+}
+function verifyTypes(type) {
+  const base = type === "signup" ? ["signup", "email"] : type === "recovery" ? ["recovery"] : type === "invite" ? ["invite"]
+    : type === "email" ? ["email"] : type === "magiclink" ? ["magiclink", "email"] : ["magiclink", "email", "signup"];
+  return base;
+}
+async function verifyTokenHash(token_hash, type) {
+  let last;
+  for (const ty of verifyTypes(type)) {
+    try { return await sbFetch("/auth/v1/verify", { method: "POST", body: JSON.stringify({ type: ty, token_hash }) }); }
+    catch (e) { last = e; if (isNet(e) || ![400, 401, 403, 404, 422].includes(e.status)) throw e; }
   }
+  throw last;
+}
+function loginErrText(e) {
+  if (isNet(e)) return "Sin conexión. Intenta de nuevo.";
+  if (e.status === 429) return "Demasiados intentos. Espera un minuto e intenta de nuevo.";
+  if (e.status >= 500) return "El servidor de sincronización tuvo un problema. Intenta de nuevo en un rato.";
+  return "El link o el código venció o ya se usó. Pide otro correo y pégalo aquí sin abrirlo antes.";
+}
+async function syncVerify() {
+  const raw = (document.getElementById("sync-link") || {}).value || "";
+  const p = parseLoginInput(raw);
+  if (p.error) {
+    sync.msg = p.error === "empty" ? "Pega el link del correo (o el código de 6 números)."
+      : p.error === "pkce" ? "Ese link es de otro tipo de inicio de sesión. Pide un correo nuevo desde aquí y pega su link."
+      : "No encontré un link ni un código. Copia el link completo del correo.";
+    setStatus("link", sync.msg); return;
+  }
+  setStatus("verifying", "Conectando…");
+  try {
+    if (p.kind === "otp") await startSession(await sbFetch("/auth/v1/verify", { method: "POST", body: JSON.stringify({ type: "email", email: sync.email, token: p.token }) }));
+    else if (p.kind === "session") await sessionFromParams(p.params);
+    else await startSession(await verifyTokenHash(p.token_hash, p.type));
+  } catch (e) {
+    sync.msg = loginErrText(e); sync.state = "off"; rerenderKeepInputs();
+  }
+}
+async function syncPaste() {
+  try {
+    const t = await navigator.clipboard.readText();
+    const el = document.getElementById("sync-link"); if (el && t) { el.value = t; }
+  } catch (e) { setStatus("link", "Mantén presionado el campo y elige Pegar."); }
 }
 async function startSession(b) {
   const prev = store() && store().getItem(UKEY);
@@ -242,21 +292,33 @@ async function syncSignOut() {
   dropSession("Sesión cerrada. Tu progreso sigue guardado en este equipo.");
   render();
 }
-async function hashLogin() {
-  const h = location.hash || "";
-  if (!/access_token=/.test(h)) return;
-  const p = new URLSearchParams(h.slice(1));
-  try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+async function sessionFromParams(p) {
   const at = p.get("access_token"), rt = p.get("refresh_token");
-  if (!at || !rt) return;
+  const u = await sbFetch("/auth/v1/user", { method: "GET" }, at);
+  await startSession({ access_token: at, refresh_token: rt, expires_at: Number(p.get("expires_at")) || 0, expires_in: Number(p.get("expires_in")) || 3600, user: u });
+}
+/* Si el usuario tocó el link del correo y se abrió la app en el navegador: termina el login y limpia la URL. */
+async function urlLogin() {
+  const hp = new URLSearchParams((location.hash || "").replace(/^#/, "")), q = new URLSearchParams(location.search);
+  const tokenHash = q.get("token_hash"), hasSess = hp.get("access_token") && hp.get("refresh_token");
+  const err = hp.get("error_description") || q.get("error_description") || hp.get("error") || q.get("error");
+  const code = q.get("code");
+  if (!hasSess && !tokenHash && !err && !code) return;
+  const th = tokenHash, ty = (q.get("type") || "").toLowerCase();
+  ["token_hash", "type", "code", "error", "error_code", "error_description"].forEach(k => q.delete(k));
+  try { history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q.toString() : "")); } catch (e) {}
+  if (sess) return;                      // ya hay sesión: solo limpiamos la URL
   try {
-    const u = await sbFetch("/auth/v1/user", { method: "GET" }, at);
-    await startSession({ access_token: at, refresh_token: rt, expires_at: Number(p.get("expires_at")) || 0, expires_in: Number(p.get("expires_in")) || 3600, user: u });
-  } catch (e) {}
+    if (hasSess) await sessionFromParams(hp);
+    else if (th) await startSession(await verifyTokenHash(th, ty));
+    else if (err) { sync.msg = "El link venció o ya se usó. Pide otro correo y pega su link en la app."; sync.step = "email"; rerenderKeepInputs(); }
+    else if (code) { sync.msg = "Ese link no se puede completar aquí. Pide otro correo y pega su link en la app."; sync.step = "email"; rerenderKeepInputs(); }
+  } catch (e) { sync.msg = loginErrText(e); sync.state = "off"; rerenderKeepInputs(); }
 }
 function syncAction(a) {
   if (a === "sync-send") syncSendCode();
   else if (a === "sync-verify") syncVerify();
+  else if (a === "sync-paste") syncPaste();
   else if (a === "sync-back") { sync.step = "email"; sync.msg = ""; rerenderKeepInputs(); }
   else if (a === "sync-now") syncNow();
   else if (a === "sync-out") { if (confirm("¿Cerrar sesión? Tu progreso se queda guardado en este equipo.")) syncSignOut(); }
@@ -269,18 +331,19 @@ function viewSync() {
     <div class="row-btns"><button class="btn" data-act="sync-now">🔄 Sincronizar ahora</button><button class="btn danger" data-act="sync-out">Cerrar sesión</button></div></section>`;
   }
   const msg = sync.msg ? `<p class="small" id="sync-status" role="status">${esc(sync.msg)}</p>` : `<p class="small" id="sync-status" role="status"></p>`;
-  if (sync.step === "code") {
+  if (sync.step === "link") {
     return `<section class="card" id="sync-card"><h3>Sincronización</h3>
-    <p class="small">Te mandé un código a <b>${esc(sync.email)}</b>. Revisa tu correo (y el spam) y escríbelo aquí.</p>
-    <input class="txt" id="sync-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Código de 6 dígitos" aria-label="Código del correo">
+    <p class="small"><b>Te llegó un correo con un link.</b> Mantén presionado el link, cópialo y pégalo aquí. No lo abras antes: el link se usa una sola vez. (Si el correo trae un código de 6 números, escríbelo aquí.)</p>
+    <p class="small">Enviado a <b>${esc(sync.email)}</b>. Si no lo ves, revisa el spam.</p>
+    <input class="txt" id="sync-link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Pega aquí el link del correo" aria-label="Link o código del correo">
     ${msg}
-    <div class="row-btns"><button class="btn" data-act="sync-verify">Entrar</button><button class="btn" data-act="sync-back">Cambiar correo</button></div></section>`;
+    <div class="row-btns"><button class="btn" data-act="sync-verify">Conectar</button><button class="btn" data-act="sync-paste">📋 Pegar</button><button class="btn" data-act="sync-back">Cambiar correo</button></div></section>`;
   }
   return `<section class="card" id="sync-card"><h3>Sincronización</h3>
     <p class="small">Entra con tu correo para ver el mismo progreso en tu iPhone, iPad y Mac. Sin entrar, la app funciona igual y guarda todo en este equipo.</p>
     <input class="txt" id="sync-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" placeholder="tu@correo.com" aria-label="Correo" value="${esc(sync.email)}">
     ${msg}
-    <div class="row-btns"><button class="btn" data-act="sync-send">Enviarme el código</button></div></section>`;
+    <div class="row-btns"><button class="btn" data-act="sync-send">Enviarme el correo</button></div></section>`;
 }
 
 /* Un solo <audio> reutilizado: en iOS Safari el play() tiene que
@@ -1287,7 +1350,7 @@ function ensureVersionLabel() {
 }
 
 render();
-hashLogin().then(syncOnReturn);
+urlLogin().then(syncOnReturn);
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
   // Recarga solo cuando ya había un SW y entra uno nuevo (actualización).
   // El primer claim no recarga: evitaria un parpadeo y un bucle al abrir la app.
