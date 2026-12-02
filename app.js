@@ -3,7 +3,7 @@
    Módulo de checo de supervivencia (A0–A1). El campo `en` es el texto
    del idioma que se estudia (inglés o checo). */
 const KEY = "ingles-trabajo-v1";
-const APP_VERSION = "v9";
+const APP_VERSION = "v10";
 const BLANK = { xp: 0, days: {}, known: {}, sents: {}, goal: 50, lvl: "B1", lang: "en" };
 
 function store() { try { return window.localStorage || null; } catch (e) { return null; } }
@@ -695,13 +695,15 @@ function themeOptions() {
   }
   const surv = ["saludos", "numeros", "transporte", "compras", "vivienda", "trabajo", "emergencias"];
   const curso = ["curso-1", "curso-2", "curso-3", "curso-4", "curso-5", "curso-6", "curso-7"];
+  const repaso = ["repaso-semestre"];
   return opt("todos", "Todos los temas") +
+    `<optgroup label="Repaso">${repaso.map(t => opt(t, CS_TH_LABEL[t])).join("")}</optgroup>` +
     `<optgroup label="Supervivencia">${surv.map(t => opt(t, CS_TH_LABEL[t])).join("")}</optgroup>` +
     `<optgroup label="Mi curso (Czech Unlocked)">${curso.map(t => opt(t, CS_TH_LABEL[t])).join("")}</optgroup>`;
 }
 function pickers() {
   const lvl = isCs()
-    ? `<p class="small">Nivel: A0–A1 · Supervivencia y tu curso Czech Unlocked · pistas de pronunciación en español</p>`
+    ? `<p class="small">Nivel: A0–A1 · Supervivencia, tu curso y el repaso del semestre · pistas de pronunciación en español</p>`
     : seg("lvl", LEVELS.map(l => [l, LVL_LABEL[l]]), save.lvl);
   return lvl + `<label class="sel">Tema <select data-act="theme">${themeOptions()}</select></label>`;
 }
