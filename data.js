@@ -224,7 +224,7 @@ LEVELS.forEach((l) => {
 */
 const CS_LEVELS = ["A1"];
 const CS_LVL_LABEL = { A1: "A0–A1 Supervivencia" };
-const CS_THEMES = ["saludos", "numeros", "transporte", "compras", "vivienda", "trabajo", "emergencias", "curso-1", "curso-2", "curso-3", "curso-4", "curso-5", "curso-6", "curso-7", "repaso-semestre"];
+const CS_THEMES = ["saludos", "numeros", "transporte", "compras", "vivienda", "trabajo", "emergencias", "curso-1", "curso-2", "curso-3", "curso-4", "curso-5", "curso-6", "curso-7", "repaso-semestre", "restaurante"];
 const CS_TH_LABEL = {
   saludos: "Saludos y cortesía",
   numeros: "Números y dinero",
@@ -241,6 +241,7 @@ const CS_TH_LABEL = {
   "curso-6": "Clase 6 · Verbo bydlet",
   "curso-7": "Clase 7 · Rodina (familia)",
   "repaso-semestre": "Repaso del semestre (A1)",
+  "restaurante": "Restaurante y cómo llegar (A1)",
 };
 
 // [checo, español, pronunciación, ejemplo checo, ejemplo español]
@@ -511,6 +512,39 @@ const CS_WORDS = {
     ["pít", "beber / tomar", "pít", "Piju vodu.", "Tomo agua."],
     ["španělsky", "en español", "shpañelski", "Mluvím španělsky.", "Hablo español."],
     ["česky", "en checo", "cheski", "Mluvím trochu česky.", "Hablo un poco de checo."]
+  ],
+  "restaurante": [
+    ["restaurace", "restaurante", "restauratse", "Moje oblíbená restaurace je tady blízko.", "Mi restaurante favorito queda aquí cerca."],
+    ["oblíbená", "favorita", "oblíbená", "Moje oblíbená restaurace se jmenuje Italia.", "Mi restaurante favorito se llama Italia."],
+    ["jídlo", "comida", "yídlo", "Jaké jídlo mají?", "¿Qué comida tienen?"],
+    ["italské jídlo", "comida italiana", "italské yídlo", "Mají italské jídlo, například pizzu.", "Tienen comida italiana, por ejemplo pizza."],
+    ["čínské jídlo", "comida china", "chínské yídlo", "Mají čínské jídlo, například kachnu.", "Tienen comida china, por ejemplo pato."],
+    ["chilské jídlo", "comida chilena", "chilské yídlo", "Mají chilské jídlo, například empanadas.", "Tienen comida chilena, por ejemplo empanadas."],
+    ["české jídlo", "comida checa", "cheské yídlo", "Mají české jídlo, například řízek.", "Tienen comida checa, por ejemplo řízek."],
+    ["jídelní lístek", "carta / menú", "yídelní lístek", "Jídelní lístek, prosím.", "La carta, por favor."],
+    ["účet", "cuenta", "úchet", "Účet, prosím.", "La cuenta, por favor."],
+    ["stůl", "mesa", "stůl", "Máte volný stůl?", "¿Tienen una mesa libre?"],
+    ["například", "por ejemplo", "naprzhíklad", "Mají italské jídlo, například pizzu.", "Tienen comida italiana, por ejemplo pizza."],
+    ["autobus", "autobús", "áutobus", "Musím jet autobusem.", "Tengo que ir en bus."],
+    ["auto", "auto / coche", "áuto", "Musím jet autem.", "Tengo que ir en auto."],
+    ["vlak", "tren", "vlak", "Musím jet vlakem.", "Tengo que ir en tren."],
+    ["tramvaj", "tranvía", "trámvay", "Musím jet tramvají.", "Tengo que ir en tranvía."],
+    ["metro", "metro", "metro", "Musím jet metrem.", "Tengo que ir en metro."],
+    ["pěšky", "a pie", "pyeshki", "Jdu pěšky.", "Voy a pie."],
+    ["jet", "ir (en vehículo)", "yet", "Musím jet autobusem.", "Tengo que ir en bus."],
+    ["jít", "ir (a pie / caminando)", "yít", "Jdu pěšky.", "Voy a pie."],
+    ["blízko", "cerca", "blízko", "Je to blízko.", "Queda cerca."],
+    ["daleko", "lejos", "dáleko", "Je to daleko.", "Queda lejos."],
+    ["minuta", "minuto. 1 minuta, 2–4 minuty, 5+ minut", "minuta", "Je to deset minut.", "Son diez minutos."],
+    ["kilometr", "kilómetro. 1 kilometr, 2–4 kilometry, 5+ kilometrů", "kilometr", "Je to pět kilometrů.", "Son cinco kilómetros."],
+    ["pět", "cinco", "pyet", "Je to pět minut.", "Son cinco minutos."],
+    ["deset", "diez", "déset", "Je to deset minut.", "Son diez minutos."],
+    ["patnáct", "quince", "patnáct", "Je to patnáct minut.", "Son quince minutos."],
+    ["dvacet", "veinte", "dvatzet", "Je to dvacet minut autobusem.", "Son veinte minutos en bus."],
+    ["třicet", "treinta", "trzhitset", "Je to třicet minut.", "Son treinta minutos."],
+    ["čtyřicet", "cuarenta", "chtírzhitset", "Je to čtyřicet minut.", "Son cuarenta minutos."],
+    ["padesát", "cincuenta", "padesát", "Je to padesát minut.", "Son cincuenta minutos."],
+    ["šedesát", "sesenta", "shedesát", "Je to šedesát minut, jedna hodina.", "Son sesenta minutos, una hora."]
   ]
 ,
 };
@@ -706,6 +740,48 @@ const CS_SENTS = {
     ["Chci se učit česky.", "Quiero aprender checo.", "jtsi se úchit cheski"],
     ["Jím chleba.", "Como pan.", "yím jleba"],
     ["Piju vodu.", "Tomo agua.", "piyu vodu"]
+  ],
+  "restaurante": [
+    ["Jak se jmenuje tvoje oblíbená restaurace?", "¿Cómo se llama tu restaurante favorito?", "yak se yménuye tvoje oblíbená restauratse"],
+    ["Jaké jídlo mají?", "¿Qué comida tienen?", "yaké yídlo mayí"],
+    ["Kde je restaurace?", "¿Dónde está el restaurante?", "gde ye restauratse"],
+    ["Je to blízko, nebo daleko?", "¿Queda cerca o lejos?", "ye to blízko, nebo dáleko"],
+    ["Musíš jet autobusem?", "¿Tienes que ir en bus?", "músísh yet áutobusem"],
+    ["Musíš jet autem?", "¿Tienes que ir en auto?", "músísh yet áutem"],
+    ["Kolik je to minut?", "¿Cuántos minutos son?", "kólik ye to minut"],
+    ["Kolik je to kilometrů?", "¿Cuántos kilómetros son?", "kólik ye to kilómetrů"],
+    ["Moje oblíbená restaurace se jmenuje Italia.", "Mi restaurante favorito se llama Italia.", "moje oblíbená restauratse se yménuye italia"],
+    ["Mají italské jídlo, například pizzu.", "Tienen comida italiana, por ejemplo pizza.", "mayí italské yídlo, naprzhíklad pitsu"],
+    ["Mají čínské jídlo, například kachnu.", "Tienen comida china, por ejemplo pato.", "mayí chínské yídlo, naprzhíklad kachnu"],
+    ["Mají chilské jídlo, například empanadas.", "Tienen comida chilena, por ejemplo empanadas.", "mayí chilské yídlo, naprzhíklad empanadas"],
+    ["Mají české jídlo, například řízek.", "Tienen comida checa, por ejemplo řízek.", "mayí cheské yídlo, naprzhíklad rzhízek"],
+    ["Mají japonské jídlo, například sushi.", "Tienen comida japonesa, por ejemplo sushi.", "mayí yaponské yídlo, naprzhíklad suši"],
+    ["Je to blízko.", "Queda cerca.", "ye to blízko"],
+    ["Je to daleko.", "Queda lejos.", "ye to dáleko"],
+    ["Není to daleko.", "No queda lejos.", "není to dáleko"],
+    ["Musím jet autobusem.", "Tengo que ir en bus.", "músím yet áutobusem"],
+    ["Musím jet autem.", "Tengo que ir en auto.", "músím yet áutem"],
+    ["Musím jet vlakem.", "Tengo que ir en tren.", "músím yet vlakem"],
+    ["Musím jet tramvají.", "Tengo que ir en tranvía.", "músím yet trámvayí"],
+    ["Musím jet metrem.", "Tengo que ir en metro.", "músím yet metrem"],
+    ["Jdu pěšky.", "Voy a pie.", "ydu pyeshki"],
+    ["Nemusím jet, jdu pěšky.", "No tengo que ir en vehículo, voy a pie.", "nemúsím yet, ydu pyeshki"],
+    ["Je to pět minut pěšky.", "Son cinco minutos a pie.", "ye to pyet minut pyeshki"],
+    ["Je to deset minut.", "Son diez minutos.", "ye to déset minut"],
+    ["Je to patnáct minut.", "Son quince minutos.", "ye to patnáct minut"],
+    ["Je to dvacet minut autobusem.", "Son veinte minutos en bus.", "ye to dvatzet minut áutobusem"],
+    ["Je to třicet minut.", "Son treinta minutos.", "ye to trzhitset minut"],
+    ["Je to dva kilometry.", "Son dos kilómetros.", "ye to dva kilometry"],
+    ["Je to pět kilometrů.", "Son cinco kilómetros.", "ye to pyet kilómetrů"],
+    ["Jídelní lístek, prosím.", "La carta, por favor.", "yídelní lístek, prósim"],
+    ["Račte jídelní lístek.", "Aquí tiene la carta.", "ráchte yídelní lístek"],
+    ["Dal bych si pizzu, prosím.", "Me pediría una pizza, por favor.", "dal bich si pitsu, prósim"],
+    ["Dal bych si pivo, prosím.", "Me pediría una cerveza, por favor.", "dal bich si pivo, prósim"],
+    ["Co si dáte?", "¿Qué va a pedir?", "tso si dáte"],
+    ["Zaplatím, prosím.", "Voy a pagar, por favor.", "zaplatím, prósim"],
+    ["Účtenku, prosím.", "La boleta, por favor.", "úchtenku, prósim"],
+    ["Máte volný stůl?", "¿Tienen una mesa libre?", "máte volní stůl"],
+    ["Dobrou chuť!", "¡Buen provecho!", "dóbrou chuty"]
   ]
 ,
 };
